@@ -2,23 +2,21 @@ import sys
 import json
 import os
 from PyQt6.QtCore import QUrl, Qt
-from PyQt6.QtGui import QAction, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QToolBar, 
                              QLineEdit, QMenu, QToolButton, QWidget, QHBoxLayout, 
                              QVBoxLayout, QDialog, QTreeWidget, QTreeWidgetItem, 
-                             QPushButton, QLabel, QInputDialog, QStyle)
+                             QPushButton, QLabel, QInputDialog, QStyle, QMessageBox)
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineUrlRequestInterceptor
 
 # Global list to keep multiple windows (like incognito) alive
 app_windows = []
 
-# --- 0. IMPROVED ADBLOCK INTERCEPTOR ---
+# --- 0. HOST-BASED ADBLOCK INTERCEPTOR ---
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
     def interceptRequest(self, info):
-        # Using host-based blocking prevents legitimate scripts from breaking
         host = info.requestUrl().host().lower()
-        
         # Robust list of well-known ad and tracking servers
         blocked_domains = [
             "doubleclick.net", "googleadservices.com", 
@@ -27,9 +25,9 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
             "advertising.com", "adx.com",
             "ad-delivery.net", "taboola.com", "outbrain.com"
         ]
-        
         if any(domain in host for domain in blocked_domains):
             info.block(True)
+
 
 # --- 1. CUSTOM BROWSER ---
 class CustomWebEngineView(QWebEngineView):
@@ -42,7 +40,8 @@ class CustomWebEngineView(QWebEngineView):
     def createWindow(self, windowType):
         return self.main_window.add_new_tab()
 
-# --- 2. ADD BOOKMARK DIALOG ---
+
+# --- 2. DIALOGS (Bookmarks & History) ---
 class AddBookmarkDialog(QDialog):
     def __init__(self, title, url, parent=None):
         super().__init__(parent)
@@ -70,7 +69,7 @@ class AddBookmarkDialog(QDialog):
     def get_data(self):
         return self.name_input.text(), self.url_input.text()
 
-# --- 3. BOOKMARK MANAGER DIALOG ---
+
 class BookmarkManagerDialog(QDialog):
     def __init__(self, bookmarks, parent=None):
         super().__init__(parent)
@@ -152,7 +151,27 @@ class BookmarkManagerDialog(QDialog):
         return items
 
 
-# --- 4. MAIN APPLICATION WINDOW ---
+class HistoryDialog(QDialog):
+    def __init__(self, history, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Browsing History")
+        self.resize(600, 400)
+        self.layout = QVBoxLayout(self)
+        
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Title", "URL"])
+        self.layout.addWidget(self.tree)
+        
+        for item in reversed(history): # Show newest first
+            tree_item = QTreeWidgetItem([item.get("title", "Unknown"), item.get("url", "")])
+            self.tree.addTopLevelItem(tree_item)
+            
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        self.layout.addWidget(close_btn)
+
+
+# --- 3. MAIN APPLICATION WINDOW ---
 class AIAppWindow(QMainWindow):
     def __init__(self, is_incognito=False):
         super().__init__()
@@ -160,37 +179,32 @@ class AIAppWindow(QMainWindow):
         
         if self.is_incognito:
             self.setWindowTitle("browse_me - 🕵️ Incognito Mode")
-            # Off-the-record profile (doesn't save cookies/history to disk)
-            self.profile = QWebEngineProfile(self) 
+            self.profile = QWebEngineProfile(self)  # Off-the-record profile
         else:
             self.setWindowTitle("browse_me")
-            # Set up persistent profile for logins
             self.profile = QWebEngineProfile("MyWebProfile", self)
             self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
 
         self.resize(1200, 800)
 
-        # Load Settings & Bookmarks
+        # Load Data
         self.bookmarks = self.load_bookmarks()
         self.settings = self.load_settings()
+        self.history = [] if self.is_incognito else self.load_history()
 
-        # Initialize AdBlocker
+        # AdBlocker Init
         self.adblock_enabled = True
         self.adblock_interceptor = AdBlockInterceptor()
         self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
 
-        # Setup F12 DevTools Shortcut (Fixed Context to global application shortcut)
         self.dev_tools_window = None
-        self.shortcut_f12 = QShortcut(QKeySequence("F12"), self)
-        self.shortcut_f12.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        self.shortcut_f12.activated.connect(self.toggle_devtools)
 
         # --- TOOLBAR SETUP ---
         self.toolbar = QToolBar("Navigation")
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
-        # Back, Forward, Refresh, Home (using minimal standard icons to match your image)
+        # Back, Forward, Refresh, Home
         back_btn = QAction(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack), "Back", self)
         back_btn.triggered.connect(self.go_back)
         self.toolbar.addAction(back_btn)
@@ -213,26 +227,21 @@ class AIAppWindow(QMainWindow):
         self.url_bar.returnPressed.connect(self.navigate_to_url)
         self.toolbar.addWidget(self.url_bar)
 
-        # AdBlock Toggle Button
-        self.adblock_btn = QAction("🚫 Ads", self)
-        self.adblock_btn.setToolTip("Toggle AdBlocker ON/OFF")
+        # Translate Page
+        translate_btn = QAction("🌍 Translate to English", self)
+        translate_btn.setToolTip("Translate current page to English")
+        translate_btn.triggered.connect(self.translate_page)
+        self.toolbar.addAction(translate_btn)
+
+        # AdBlock Toggle Button (Very explicit text)
+        self.adblock_btn = QAction("🛡️ AdBlock: ON (Blocking Ads)", self)
         self.adblock_btn.triggered.connect(self.toggle_adblock)
         self.toolbar.addAction(self.adblock_btn)
 
         # Incognito Button
-        incognito_btn = QAction("🕵️", self)
-        incognito_btn.setToolTip("Open New Incognito Window")
+        incognito_btn = QAction("🕵️ Incognito", self)
         incognito_btn.triggered.connect(self.open_incognito)
         self.toolbar.addAction(incognito_btn)
-
-        # Font / Zoom Size Buttons
-        zoom_out_btn = QAction("A-", self)
-        zoom_out_btn.triggered.connect(self.zoom_out)
-        self.toolbar.addAction(zoom_out_btn)
-
-        zoom_in_btn = QAction("A+", self)
-        zoom_in_btn.triggered.connect(self.zoom_in)
-        self.toolbar.addAction(zoom_in_btn)
 
         # --- TAB WIDGET ---
         self.tabs = QTabWidget()
@@ -241,7 +250,7 @@ class AIAppWindow(QMainWindow):
         self.tabs.currentChanged.connect(self.tab_changed)
         self.setCentralWidget(self.tabs)
 
-        # Corner Widget (New Tab + Bookmarks)
+        # Corner Widget (New Tab + Bookmarks + Hamburger Menu)
         self.setup_corner_widget()
 
         # Load Homepage on Startup
@@ -253,7 +262,6 @@ class AIAppWindow(QMainWindow):
         corner_layout = QHBoxLayout(corner_widget)
         corner_layout.setContentsMargins(0, 0, 0, 0) 
 
-        # New Tab Button right beside tabs
         self.new_tab_btn = QToolButton()
         self.new_tab_btn.setText("➕")
         self.new_tab_btn.setToolTip("New Tab")
@@ -272,34 +280,121 @@ class AIAppWindow(QMainWindow):
         self.bm_button.setMenu(self.bm_menu)
         self.update_bookmarks_menu()
 
+        # HAMBURGER MAIN MENU
+        self.menu_btn = QToolButton()
+        self.menu_btn.setText("☰")
+        self.menu_btn.setToolTip("Menu")
+        self.menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.app_menu = QMenu(self)
+        self.menu_btn.setMenu(self.app_menu)
+        self.build_app_menu()
+
         corner_layout.addWidget(self.new_tab_btn)
         corner_layout.addWidget(self.star_btn)
         corner_layout.addWidget(self.bm_button)
+        corner_layout.addWidget(self.menu_btn)
 
         self.tabs.setCornerWidget(corner_widget, Qt.Corner.TopRightCorner)
 
-    # --- DEVTOOLS / CONSOLE LOGIC ---
+    def build_app_menu(self):
+        self.app_menu.clear()
+
+        dev_action = QAction("🛠️ Open Developer Console", self)
+        dev_action.triggered.connect(self.toggle_devtools)
+        self.app_menu.addAction(dev_action)
+        
+        self.app_menu.addSeparator()
+
+        set_home_action = QAction("📌 Set Current Page as Home", self)
+        set_home_action.triggered.connect(self.set_home)
+        self.app_menu.addAction(set_home_action)
+
+        self.app_menu.addSeparator()
+
+        zoom_in_act = QAction("🔍 Zoom In", self)
+        zoom_in_act.triggered.connect(self.zoom_in)
+        self.app_menu.addAction(zoom_in_act)
+
+        zoom_out_act = QAction("🔍 Zoom Out", self)
+        zoom_out_act.triggered.connect(self.zoom_out)
+        self.app_menu.addAction(zoom_out_act)
+
+        zoom_reset_act = QAction("🔍 Reset Zoom (Default)", self)
+        zoom_reset_act.triggered.connect(self.zoom_reset)
+        self.app_menu.addAction(zoom_reset_act)
+
+        self.app_menu.addSeparator()
+
+        history_act = QAction("🕒 View History", self)
+        history_act.triggered.connect(self.show_history)
+        self.app_menu.addAction(history_act)
+
+        clear_data_act = QAction("🗑️ Clear Browsing Data (Cache, Cookies, History)", self)
+        clear_data_act.triggered.connect(self.clear_browsing_data)
+        self.app_menu.addAction(clear_data_act)
+
+    # --- DEVTOOLS LOGIC ---
     def toggle_devtools(self):
         current_browser = self.tabs.currentWidget()
-        if not current_browser: 
-            return
+        if not current_browser: return
         
-        # If the window is open, close it
         if self.dev_tools_window and self.dev_tools_window.isVisible():
             self.dev_tools_window.close()
             self.dev_tools_window = None
             return
 
-        # Create new Inspector Window
         self.dev_tools_window = QMainWindow(self)
-        self.dev_tools_window.setWindowTitle("Developer Tools (F12)")
+        self.dev_tools_window.setWindowTitle("Developer Tools")
         dev_view = QWebEngineView(self.dev_tools_window)
         self.dev_tools_window.setCentralWidget(dev_view)
         self.dev_tools_window.resize(900, 600)
         
-        # Connect current page to the inspector window
         current_browser.page().setDevToolsPage(dev_view.page())
         self.dev_tools_window.show()
+
+    # --- TRANSLATE LOGIC ---
+    def translate_page(self):
+        current = self.tabs.currentWidget()
+        if current:
+            url = current.url().toString()
+            if url and not url.startswith("https://translate.google.com"):
+                # Redirects current page via Google Translate
+                trans_url = f"https://translate.google.com/translate?sl=auto&tl=en&u={url}"
+                current.load(QUrl(trans_url))
+
+    # --- HISTORY, CACHE, COOKIES LOGIC ---
+    def load_history(self):
+        if os.path.exists("history.json"):
+            try:
+                with open("history.json", "r") as f: return json.load(f)
+            except Exception: pass
+        return []
+
+    def save_history(self):
+        if self.is_incognito: return
+        with open("history.json", "w") as f:
+            json.dump(self.history[-500:], f, indent=4) # Keep last 500
+
+    def add_to_history(self, title, url):
+        if self.is_incognito or not url or url == "about:blank": return
+        if self.history and self.history[-1]["url"] == url: return # Prevent immediate duplicates
+        self.history.append({"title": title, "url": url})
+        self.save_history()
+
+    def show_history(self):
+        dialog = HistoryDialog(self.history, self)
+        dialog.exec()
+
+    def clear_browsing_data(self):
+        msg = QMessageBox.question(self, "Clear Browsing Data", 
+                                   "Are you sure you want to clear your History, Cache, and Cookies?",
+                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if msg == QMessageBox.StandardButton.Yes:
+            self.profile.clearHttpCache()
+            self.profile.cookieStore().deleteAllCookies()
+            self.history.clear()
+            self.save_history()
+            self.statusBar().showMessage("Browsing Data Cleared Successfully!", 4000)
 
     # --- INCOGNITO LOGIC ---
     def open_incognito(self):
@@ -316,8 +411,7 @@ class AIAppWindow(QMainWindow):
         return {"homepage": "https://google.com", "zoom_level": 1.0}
 
     def save_settings(self):
-        with open("settings.json", "w") as f:
-            json.dump(self.settings, f, indent=4)
+        with open("settings.json", "w") as f: json.dump(self.settings, f, indent=4)
 
     def apply_zoom_to_all(self):
         zoom = self.settings.get("zoom_level", 1.0)
@@ -329,16 +423,19 @@ class AIAppWindow(QMainWindow):
         self.settings["zoom_level"] = self.settings.get("zoom_level", 1.0) + 0.1
         self.save_settings()
         self.apply_zoom_to_all()
+        self.statusBar().showMessage(f"Zoom: {int(self.settings['zoom_level']*100)}%", 2000)
 
     def zoom_out(self):
         self.settings["zoom_level"] = self.settings.get("zoom_level", 1.0) - 0.1
         self.save_settings()
         self.apply_zoom_to_all()
+        self.statusBar().showMessage(f"Zoom: {int(self.settings['zoom_level']*100)}%", 2000)
 
     def zoom_reset(self):
         self.settings["zoom_level"] = 1.0
         self.save_settings()
         self.apply_zoom_to_all()
+        self.statusBar().showMessage("Zoom Reset to Default (100%)", 2000)
 
     # --- BROWSER NAVIGATION LOGIC ---
     def go_back(self):
@@ -357,12 +454,10 @@ class AIAppWindow(QMainWindow):
         self.adblock_enabled = not self.adblock_enabled
         if self.adblock_enabled:
             self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
-            self.adblock_btn.setText("🚫 Ads")
+            self.adblock_btn.setText("🛡️ AdBlock: ON (Blocking Ads)")
         else:
             self.profile.setUrlRequestInterceptor(None)
-            self.adblock_btn.setText("🟢 Ads")
-        
-        # Reload the page to reflect the new adblock status
+            self.adblock_btn.setText("⚠️ AdBlock: OFF (Allowing Ads)")
         self.refresh_page()
 
     # --- HOMEPAGE LOGIC ---
@@ -379,12 +474,11 @@ class AIAppWindow(QMainWindow):
         if current_browser and current_browser.url().toString() != "about:blank":
             self.settings["homepage"] = current_browser.url().toString()
             self.save_settings()
-            self.statusBar().showMessage(f"Home page set to: {self.settings['homepage']}", 3000)
+            self.statusBar().showMessage(f"Home page successfully set to: {self.settings['homepage']}", 4000)
 
     # --- TAB FUNCTIONS ---
     def add_new_tab(self, url=None, title="Loading..."):
         browser = CustomWebEngineView(self, self.profile)
-        # Apply your saved zoom preference to the new tab
         browser.setZoomFactor(self.settings.get("zoom_level", 1.0))
         
         if url: browser.load(url)
@@ -393,11 +487,15 @@ class AIAppWindow(QMainWindow):
         
         browser.titleChanged.connect(lambda title, view=browser: self.update_tab_title(view, title))
         browser.urlChanged.connect(lambda qurl, view=browser: self.update_url_bar(view, qurl))
+        browser.loadFinished.connect(lambda ok, view=browser: self.on_load_finished(ok, view))
         return browser 
 
     def update_tab_title(self, browser, title):
         index = self.tabs.indexOf(browser)
         if index != -1: self.tabs.setTabText(index, title)
+
+    def on_load_finished(self, ok, browser):
+        if ok: self.add_to_history(browser.title(), browser.url().toString())
 
     def update_url_bar(self, browser, qurl):
         if browser == self.tabs.currentWidget(): self.url_bar.setText(qurl.toString())
@@ -432,9 +530,7 @@ class AIAppWindow(QMainWindow):
         return []
 
     def save_bookmarks(self):
-        # Don't save bookmarks from Incognito instances (Optional, but best practice)
-        if self.is_incognito:
-            return 
+        if self.is_incognito: return 
         with open("bookmarks.json", "w") as f: json.dump(self.bookmarks, f, indent=4)
 
     def add_bookmark(self):
@@ -481,9 +577,10 @@ class AIAppWindow(QMainWindow):
             self.save_bookmarks()
             self.update_bookmarks_menu()
 
+
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     window = AIAppWindow()
-    app_windows.append(window) # Keep it in the global list so it isn't garbage collected
+    app_windows.append(window) 
     window.show()
     sys.exit(app.exec())
