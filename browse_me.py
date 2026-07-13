@@ -12,7 +12,8 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QToolBar,
                              QComboBox, QCheckBox, QTableWidget, QTableWidgetItem, QHeaderView, QStyle)
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import (QWebEngineProfile, QWebEnginePage, 
-                                   QWebEngineUrlRequestInterceptor, QWebEngineSettings)
+                                   QWebEngineUrlRequestInterceptor, QWebEngineSettings,
+                                   QWebEngineScript)
 
 # Global list to keep multiple windows alive
 app_windows = []
@@ -345,7 +346,7 @@ class PasswordManagerDialog(QDialog):
         
         btn_layout.addWidget(add_btn)
         btn_layout.addWidget(del_btn)
-        btn_layout.addWidget(save_btn)
+        save_btn.clicked.connect(self.save_changes)
         self.layout.addLayout(btn_layout)
         
     def load_passwords(self):
@@ -416,6 +417,9 @@ class AIAppWindow(QMainWindow):
         self.adblock_interceptor = AdBlockInterceptor(self)
         self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
 
+        # Inject YouTube video ad-skipper script
+        self.setup_adblock_scripts()
+
         # --- TOOLBAR SETUP ---
         self.toolbar = QToolBar("Navigation")
         self.toolbar.setMovable(False)
@@ -478,6 +482,51 @@ class AIAppWindow(QMainWindow):
         # This prevents the initial tab-indexing trigger from opening a duplicate startup tab.
         self.tabs.currentChanged.connect(self.tab_changed)
         self.tabs.tabBar().tabMoved.connect(self.handle_tab_moved)
+
+    def setup_adblock_scripts(self):
+        """Injects a lightweight JavaScript observer into the profile to instantly skip YouTube stream ads"""
+        yt_script = QWebEngineScript()
+        yt_script.setName("YoutubeAdSkipper")
+        yt_script.setSourceCode("""
+            (function() {
+                'use strict';
+                const checkInterval = 250;
+                
+                function skipAd() {
+                    const skipButtons = [
+                        '.ytp-ad-skip-button',
+                        '.ytp-ad-skip-button-modern',
+                        '.ytp-skip-ad-button',
+                        'button[aria-label^="Skip ad"]'
+                    ];
+                    for (const selector of skipButtons) {
+                        const button = document.querySelector(selector);
+                        if (button && button.offsetParent !== null) {
+                            button.click();
+                        }
+                    }
+                    
+                    const video = document.querySelector('video');
+                    const isAdShowing = document.querySelector('.ad-showing, .ad-interrupting');
+                    if (video && isAdShowing) {
+                        video.playbackRate = 16.0;
+                        video.currentTime = video.duration - 0.1;
+                    }
+                    
+                    const overlayAds = document.querySelectorAll('.ytp-ad-overlay-slot, .ytp-ad-overlay-close-container, .ytp-ad-overlay-close-button');
+                    for (const overlay of overlayAds) {
+                        overlay.style.visibility = 'hidden';
+                        overlay.style.display = 'none';
+                    }
+                }
+                
+                setInterval(skipAd, checkInterval);
+            })();
+        """)
+        yt_script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentReady)
+        yt_script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        yt_script.setRunsOnSubFrames(True)
+        self.profile.scripts().insert(yt_script)
 
     def setup_corner_widget(self):
         corner_widget = QWidget()
@@ -556,6 +605,11 @@ class AIAppWindow(QMainWindow):
             self.toolbar.setVisible(False)
             self.tabs.tabBar().setVisible(False)
             self.showFullScreen()
+            
+            # Transfer keyboard focus natively to the webpage view so Chromium's native Esc key listener exits full screen.
+            current = self.tabs.currentWidget()
+            if current and isinstance(current, CustomWebEngineView):
+                QTimer.singleShot(100, current.setFocus)
 
     def exit_fullscreen(self):
         self.toolbar.setVisible(True)
@@ -684,25 +738,25 @@ class AIAppWindow(QMainWindow):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): 
             current.back()
-            # De-focus URL bar and give active focus to webpage
-            current.setFocus()
-            self.url_bar.clearFocus()
+            # Defer focus shift securely to prevent layout/C++ focus thread crashes
+            QTimer.singleShot(0, self.url_bar.clearFocus)
+            QTimer.singleShot(0, lambda: current.setFocus() if current else None)
 
     def go_forward(self):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): 
             current.forward()
-            # De-focus URL bar and give active focus to webpage
-            current.setFocus()
-            self.url_bar.clearFocus()
+            # Defer focus shift securely to prevent layout/C++ focus thread crashes
+            QTimer.singleShot(0, self.url_bar.clearFocus)
+            QTimer.singleShot(0, lambda: current.setFocus() if current else None)
 
     def refresh_page(self):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): 
             current.reload()
-            # De-focus URL bar and give active focus to webpage
-            current.setFocus()
-            self.url_bar.clearFocus()
+            # Defer focus shift securely to prevent layout/C++ focus thread crashes
+            QTimer.singleShot(0, self.url_bar.clearFocus)
+            QTimer.singleShot(0, lambda: current.setFocus() if current else None)
 
     def toggle_adblock(self):
         self.adblock_interceptor.is_enabled = not self.adblock_interceptor.is_enabled
@@ -717,9 +771,9 @@ class AIAppWindow(QMainWindow):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): 
             current.load(QUrl(homepage))
-            # De-focus URL bar and give active focus to webpage
-            current.setFocus()
-            self.url_bar.clearFocus()
+            # Defer focus shift securely to prevent layout/C++ focus thread crashes
+            QTimer.singleShot(0, self.url_bar.clearFocus)
+            QTimer.singleShot(0, lambda: current.setFocus() if current else None)
         else: 
             self.add_new_tab(QUrl(homepage))
 
@@ -737,14 +791,6 @@ class AIAppWindow(QMainWindow):
 
     def _update_plus_tab_close_button(self):
         """Removes the tiny 'x' (close button) specifically from the '+' tab"""
-        self.tabs.blockSignals(True)
-        
-        # Toggle setTabsClosable to rebuild internal close button signals and layouts
-        self.tabs.setTabsClosable(False)
-        self.tabs.setTabsClosable(True)
-        
-        self.tabs.blockSignals(False)
-
         last_index = self.tabs.count() - 1
         if last_index >= 0:
             self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.RightSide, None)
@@ -807,9 +853,9 @@ class AIAppWindow(QMainWindow):
             self.url_bar.setText(current.url().toString())
             self.url_bar.setCursorPosition(0)
             
-            # De-focus URL bar and give active focus to webpage on tab change
-            self.url_bar.clearFocus()
-            current.setFocus()
+            # Defer focus shift securely to prevent layout/C++ focus thread crashes on tab change
+            QTimer.singleShot(0, self.url_bar.clearFocus)
+            QTimer.singleShot(0, lambda: current.setFocus() if current else None)
 
     def close_tab(self, index):
         # Prevent the user from closing the "+" tab
@@ -858,9 +904,9 @@ class AIAppWindow(QMainWindow):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): 
             current.load(QUrl(url_str))
-            # De-focus URL bar and give active focus to webpage
-            current.setFocus()
-            self.url_bar.clearFocus()
+            # Defer focus shift securely to prevent layout/C++ focus thread crashes
+            QTimer.singleShot(0, self.url_bar.clearFocus)
+            QTimer.singleShot(0, lambda: current.setFocus() if current else None)
 
     # --- BOOKMARK LOGIC ---
     def load_bookmarks(self):
