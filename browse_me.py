@@ -7,8 +7,8 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QToolBar, 
                              QLineEdit, QMenu, QToolButton, QWidget, QHBoxLayout, 
                              QVBoxLayout, QDialog, QTreeWidget, QTreeWidgetItem, 
-                             QPushButton, QLabel, QInputDialog, QStyle, QMessageBox,
-                             QComboBox, QCheckBox, QTableWidget, QTableWidgetItem, QHeaderView)
+                             QPushButton, QLabel, QInputDialog, QTabBar, QMessageBox,
+                             QComboBox, QCheckBox, QTableWidget, QTableWidgetItem, QHeaderView, QStyle)
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import (QWebEngineProfile, QWebEnginePage, 
                                    QWebEngineUrlRequestInterceptor, QWebEngineSettings)
@@ -95,7 +95,6 @@ class AddBookmarkDialog(QDialog):
     def get_data(self):
         return self.name_input.text(), self.url_input.text()
 
-
 class BookmarkManagerDialog(QDialog):
     def __init__(self, bookmarks, parent=None):
         super().__init__(parent)
@@ -177,7 +176,6 @@ class BookmarkManagerDialog(QDialog):
                 items.append({"name": child.text(0), "type": "url", "url": child.text(1)})
         return items
 
-
 class HistoryDialog(QDialog):
     def __init__(self, history, parent=None):
         super().__init__(parent)
@@ -208,16 +206,11 @@ class HistoryDialog(QDialog):
             dt = datetime.fromtimestamp(ts)
             delta = (now.date() - dt.date()).days
             
-            if delta == 0:
-                cat_key = "Today"
-            elif delta == 1:
-                cat_key = "Yesterday"
-            elif delta < 7:
-                cat_key = "This Week"
-            elif delta < 30:
-                cat_key = "This Month"
-            else:
-                cat_key = "Older"
+            if delta == 0: cat_key = "Today"
+            elif delta == 1: cat_key = "Yesterday"
+            elif delta < 7: cat_key = "This Week"
+            elif delta < 30: cat_key = "This Month"
+            else: cat_key = "Older"
                 
             parent_node = categories[cat_key]
             QTreeWidgetItem(parent_node, [
@@ -234,7 +227,6 @@ class HistoryDialog(QDialog):
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.accept)
         self.layout.addWidget(close_btn)
-
 
 class ClearDataDialog(QDialog):
     def __init__(self, parent=None):
@@ -277,7 +269,6 @@ class ClearDataDialog(QDialog):
             "cookies": self.chk_cookies.isChecked(),
             "cache": self.chk_cache.isChecked()
         }
-
 
 class PasswordManagerDialog(QDialog):
     def __init__(self, parent=None):
@@ -358,7 +349,7 @@ class AIAppWindow(QMainWindow):
     def __init__(self, is_incognito=False):
         super().__init__()
         self.is_incognito = is_incognito
-        self._was_maximized = False  # Track if app was maximized to prevent minimizing bugs
+        self._was_maximized = False  
         
         if self.is_incognito:
             self.setWindowTitle("browse_me - 🕵️ Incognito Mode")
@@ -376,9 +367,6 @@ class AIAppWindow(QMainWindow):
 
         self.adblock_interceptor = AdBlockInterceptor(self)
         self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
-
-        # Note: We do NOT define a custom Esc shortcut anymore. 
-        # WebEngine automatically handles ESC and correctly triggers the exit_fullscreen process.
 
         # --- TOOLBAR SETUP ---
         self.toolbar = QToolBar("Navigation")
@@ -426,19 +414,21 @@ class AIAppWindow(QMainWindow):
         self.tabs.currentChanged.connect(self.tab_changed)
         self.setCentralWidget(self.tabs)
 
+        # --- ADD "DUMMY" NEW TAB BUTTON ---
+        self.plus_tab = QWidget()
+        self.tabs.addTab(self.plus_tab, " + ")
+        self._update_plus_tab_close_button()
+
         self.setup_corner_widget()
 
         homepage_url = self.settings.get("homepage", "https://google.com")
         self.add_new_tab(QUrl(homepage_url), "Home")
 
     def setup_corner_widget(self):
+        # We removed the + button from here so it sits directly inside the tab bar!
         corner_widget = QWidget()
         corner_layout = QHBoxLayout(corner_widget)
         corner_layout.setContentsMargins(0, 0, 0, 0) 
-
-        self.new_tab_btn = QToolButton()
-        self.new_tab_btn.setText("➕")
-        self.new_tab_btn.clicked.connect(lambda: self.add_new_tab(QUrl("https://google.com"), "New Tab"))
 
         self.star_btn = QToolButton()
         self.star_btn.setText("⭐")
@@ -458,7 +448,6 @@ class AIAppWindow(QMainWindow):
         self.menu_btn.setMenu(self.app_menu)
         self.build_app_menu()
 
-        corner_layout.addWidget(self.new_tab_btn)
         corner_layout.addWidget(self.star_btn)
         corner_layout.addWidget(self.bm_button)
         corner_layout.addWidget(self.menu_btn)
@@ -506,10 +495,9 @@ class AIAppWindow(QMainWindow):
         clear_data_act.triggered.connect(self.clear_browsing_data)
         self.app_menu.addAction(clear_data_act)
 
-    # --- SAFE HTML5 FULLSCREEN HANDLERS ---
+    # --- HTML5 FULLSCREEN HANDLERS ---
     def enter_fullscreen(self):
         if not self.isFullScreen():
-            # Simply remember if it was maximized as a True/False value
             self._was_maximized = self.isMaximized() 
             self.toolbar.setVisible(False)
             self.tabs.tabBar().setVisible(False)
@@ -519,10 +507,9 @@ class AIAppWindow(QMainWindow):
         self.toolbar.setVisible(True)
         self.tabs.tabBar().setVisible(True)
         
-        # Restore precisely to what the user had before going full screen
-        self.showNormal() # Reset to standard window first to clear full-screen flags
+        self.showNormal() 
         if self._was_maximized:
-            self.showMaximized() # Re-maximize if it was maximized before
+            self.showMaximized() 
 
     # --- APP FUNCTIONS ---
     def open_devtools(self):
@@ -534,7 +521,7 @@ class AIAppWindow(QMainWindow):
 
     def translate_page(self):
         current = self.tabs.currentWidget()
-        if current:
+        if current and isinstance(current, CustomWebEngineView):
             url = current.url().toString()
             if url and not url.startswith("https://translate.google.com"):
                 trans_url = f"https://translate.google.com/translate?sl=auto&tl=en&u={url}"
@@ -616,9 +603,10 @@ class AIAppWindow(QMainWindow):
 
     def apply_zoom_to_all(self):
         zoom = self.settings.get("zoom_level", 1.0)
-        for i in range(self.tabs.count()):
+        for i in range(self.tabs.count() - 1): # Ignore + tab
             browser = self.tabs.widget(i)
-            if browser: browser.setZoomFactor(zoom)
+            if browser and isinstance(browser, CustomWebEngineView): 
+                browser.setZoomFactor(zoom)
 
     def zoom_in(self):
         self.settings["zoom_level"] = self.settings.get("zoom_level", 1.0) + 0.1
@@ -640,15 +628,15 @@ class AIAppWindow(QMainWindow):
 
     def go_back(self):
         current = self.tabs.currentWidget()
-        if current: current.back()
+        if current and isinstance(current, CustomWebEngineView): current.back()
 
     def go_forward(self):
         current = self.tabs.currentWidget()
-        if current: current.forward()
+        if current and isinstance(current, CustomWebEngineView): current.forward()
 
     def refresh_page(self):
         current = self.tabs.currentWidget()
-        if current: current.reload()
+        if current and isinstance(current, CustomWebEngineView): current.reload()
 
     def toggle_adblock(self):
         self.adblock_interceptor.is_enabled = not self.adblock_interceptor.is_enabled
@@ -661,27 +649,38 @@ class AIAppWindow(QMainWindow):
     def go_home(self):
         homepage = self.settings.get("homepage", "https://google.com")
         current = self.tabs.currentWidget()
-        if current: current.load(QUrl(homepage))
+        if current and isinstance(current, CustomWebEngineView): current.load(QUrl(homepage))
         else: self.add_new_tab(QUrl(homepage))
 
     def set_home(self):
         current = self.tabs.currentWidget()
-        if current and current.url().toString() != "about:blank":
+        if current and isinstance(current, CustomWebEngineView) and current.url().toString() != "about:blank":
             self.settings["homepage"] = current.url().toString()
             self.save_settings()
             self.statusBar().showMessage(f"Home page successfully set to: {self.settings['homepage']}", 4000)
+
+    # --- TAB FUNCTIONS ---
+    def _update_plus_tab_close_button(self):
+        """Removes the tiny 'x' (close button) specifically from the '+' tab"""
+        last_index = self.tabs.count() - 1
+        self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.RightSide, None)
+        self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.LeftSide, None)
 
     def add_new_tab(self, url=None, title="Loading..."):
         browser = CustomWebEngineView(self, self.profile)
         browser.setZoomFactor(self.settings.get("zoom_level", 1.0))
         
         if url: browser.load(url)
-        index = self.tabs.addTab(browser, title)
+        
+        # Insert the new tab right BEFORE the "+" tab
+        index = self.tabs.insertTab(self.tabs.count() - 1, browser, title)
         self.tabs.setCurrentIndex(index)
         
         browser.titleChanged.connect(lambda title, view=browser: self.update_tab_title(view, title))
         browser.urlChanged.connect(lambda qurl, view=browser: self.update_url_bar(view, qurl))
         browser.loadFinished.connect(lambda ok, view=browser: self.on_load_finished(ok, view))
+        
+        self._update_plus_tab_close_button()
         return browser 
 
     def update_tab_title(self, browser, title):
@@ -697,17 +696,30 @@ class AIAppWindow(QMainWindow):
             self.url_bar.setCursorPosition(0)
 
     def tab_changed(self, index):
+        # If the user clicked the "+" tab, open a new tab immediately
+        if index == self.tabs.count() - 1:
+            self.add_new_tab(QUrl("https://google.com"), "New Tab")
+            return
+            
         current = self.tabs.widget(index)
-        if current: 
+        if current and isinstance(current, CustomWebEngineView): 
             self.url_bar.setText(current.url().toString())
             self.url_bar.setCursorPosition(0)
 
     def close_tab(self, index):
-        if self.tabs.count() > 1:
-            # Memory Fix: Safely delete the tab widget when it is closed
-            widget_to_remove = self.tabs.widget(index)
-            self.tabs.removeTab(index)
-            widget_to_remove.deleteLater()
+        # Prevent the user from closing the "+" tab
+        if index == self.tabs.count() - 1:
+            return 
+            
+        # If it's the very last normal tab being closed, just create a new blank one
+        if self.tabs.count() == 2: 
+            self.add_new_tab(QUrl("https://google.com"), "New Tab")
+            
+        widget_to_remove = self.tabs.widget(index)
+        self.tabs.removeTab(index)
+        widget_to_remove.deleteLater()
+        
+        self._update_plus_tab_close_button()
 
     def navigate_to_url(self):
         url_str = self.url_bar.text().strip()
@@ -715,7 +727,7 @@ class AIAppWindow(QMainWindow):
         if not url_str.startswith("http://") and not url_str.startswith("https://") and not url_str.startswith("about:"):
             url_str = "https://" + url_str
         current = self.tabs.currentWidget()
-        if current: current.load(QUrl(url_str))
+        if current and isinstance(current, CustomWebEngineView): current.load(QUrl(url_str))
 
     def load_bookmarks(self):
         if os.path.exists("bookmarks.json"):
@@ -736,7 +748,7 @@ class AIAppWindow(QMainWindow):
 
     def add_bookmark(self):
         current = self.tabs.currentWidget()
-        if not current: return
+        if not current or not isinstance(current, CustomWebEngineView): return
         url = current.url().toString()
         title = current.title() or url
         if url and url != "about:blank":
