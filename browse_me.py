@@ -410,8 +410,10 @@ class AIAppWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)  
         self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)  # Enable dragging and re-ordering of tabs
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self.tab_changed)
+        self.tabs.tabBar().tabMoved.connect(self.handle_tab_moved)  # Connect the re-ordering block handler
         self.setCentralWidget(self.tabs)
 
         # --- ADD "DUMMY" NEW TAB BUTTON ---
@@ -425,7 +427,6 @@ class AIAppWindow(QMainWindow):
         self.add_new_tab(QUrl(homepage_url), "Home")
 
     def setup_corner_widget(self):
-        # We removed the + button from here so it sits directly inside the tab bar!
         corner_widget = QWidget()
         corner_layout = QHBoxLayout(corner_widget)
         corner_layout.setContentsMargins(0, 0, 0, 0) 
@@ -666,6 +667,16 @@ class AIAppWindow(QMainWindow):
         self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.RightSide, None)
         self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.LeftSide, None)
 
+    def handle_tab_moved(self, from_idx, to_idx):
+        """Block the user from moving the dummy '+' tab, or dragging other tabs past it."""
+        last_idx = self.tabs.count() - 1
+        if from_idx == last_idx or to_idx == last_idx:
+            # Revert the tab swap silently without triggering infinite recursion loops
+            self.tabs.tabBar().blockSignals(True)
+            self.tabs.tabBar().moveTab(to_idx, from_idx)
+            self.tabs.tabBar().blockSignals(False)
+        self._update_plus_tab_close_button()
+
     def add_new_tab(self, url=None, title="Loading..."):
         browser = CustomWebEngineView(self, self.profile)
         browser.setZoomFactor(self.settings.get("zoom_level", 1.0))
@@ -729,6 +740,7 @@ class AIAppWindow(QMainWindow):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): current.load(QUrl(url_str))
 
+    # --- BOOKMARK LOGIC ---
     def load_bookmarks(self):
         if os.path.exists("bookmarks.json"):
             try:
