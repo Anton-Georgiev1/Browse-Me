@@ -974,6 +974,23 @@ class AIAppWindow(QMainWindow):
 if __name__ == "__main__":
     os.environ["QTWEBENGINE_REMOTE_DEBUGGING"] = "9222"
     
+    # --- AUTO-INITIALIZE EXCLUDED LOCAL DATA FILES ---
+    # This automatically populates the missing JSON files with clean default values
+    # upon the very first launch, preventing empty file issues.
+    default_files = {
+        "bookmarks.json": [],
+        "history.json": [],
+        "passwords.json": [],
+        "settings.json": {"homepage": "https://google.com", "zoom_level": 1.0}
+    }
+    for filename, default_val in default_files.items():
+        if not os.path.exists(filename):
+            try:
+                with open(filename, "w") as f:
+                    json.dump(default_val, f, indent=4)
+            except Exception as e:
+                sys.stderr.write(f"Warning: Failed to auto-initialize file '{filename}': {e}\n")
+    
     app = QApplication(sys.argv)
     window = AIAppWindow()
     app_windows.append(window) 
