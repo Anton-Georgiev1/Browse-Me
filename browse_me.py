@@ -2,13 +2,26 @@ import sys
 import json
 import os
 from PyQt6.QtCore import QUrl, Qt
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QToolBar, 
                              QLineEdit, QMenu, QToolButton, QWidget, QHBoxLayout, 
                              QVBoxLayout, QDialog, QTreeWidget, QTreeWidgetItem, 
                              QPushButton, QLabel, QInputDialog)
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
+from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineUrlRequestInterceptor
+
+# --- 0. ADBLOCK INTERCEPTOR ---
+class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
+    def interceptRequest(self, info):
+        url = info.requestUrl().toString()
+        # Basic list of common ad/tracking keywords
+        ad_keywords = [
+            "/ads/", "adservice", "doubleclick.net", 
+            "googleadservices.com", "googlesyndication.com",
+            "adnxs.com", "advertising.com", "popads.net"
+        ]
+        if any(keyword in url for keyword in ad_keywords):
+            info.block(True)
 
 # --- 1. CUSTOM BROWSER ---
 class CustomWebEngineView(QWebEngineView):
@@ -146,10 +159,29 @@ class AIAppWindow(QMainWindow):
         self.profile = QWebEngineProfile("MyWebProfile", self)
         self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
 
+        # Initialize AdBlocker
+        self.adblock_enabled = True
+        self.adblock_interceptor = AdBlockInterceptor()
+        self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
+
+        # Setup F12 DevTools Shortcut
+        self.dev_tools_window = None
+        self.shortcut_f12 = QShortcut(QKeySequence("F12"), self)
+        self.shortcut_f12.activated.connect(self.toggle_devtools)
+
         # --- TOOLBAR SETUP ---
         self.toolbar = QToolBar("Navigation")
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
+
+        # Back & Forward Buttons
+        back_btn = QAction("◀ Back", self)
+        back_btn.triggered.connect(self.go_back)
+        self.toolbar.addAction(back_btn)
+
+        fwd_btn = QAction("▶ Forward", self)
+        fwd_btn.triggered.connect(self.go_forward)
+        self.toolbar.addAction(fwd_btn)
 
         # Home Buttons
         home_btn = QAction("🏠 Home", self)
@@ -160,6 +192,12 @@ class AIAppWindow(QMainWindow):
         set_home_btn.setToolTip("Set current page as Home Page")
         set_home_btn.triggered.connect(self.set_home)
         self.toolbar.addAction(set_home_btn)
+
+        # AdBlock Toggle Button
+        self.adblock_btn = QAction("🚫 Ads Blocked", self)
+        self.adblock_btn.setToolTip("Toggle AdBlocker")
+        self.adblock_btn.triggered.connect(self.toggle_adblock)
+        self.toolbar.addAction(self.adblock_btn)
 
         # URL Bar
         self.url_bar = QLineEdit()
@@ -194,7 +232,7 @@ class AIAppWindow(QMainWindow):
         self.setup_corner_widget()
 
         # Load Homepage on Startup
-        homepage_url = self.settings.get("homepage", "https://google.com/aimode")
+        homepage_url = self.settings.get("homepage", "https://google.com")
         self.add_new_tab(QUrl(homepage_url), "Home")
 
     def setup_corner_widget(self):
@@ -202,11 +240,11 @@ class AIAppWindow(QMainWindow):
         corner_layout = QHBoxLayout(corner_widget)
         corner_layout.setContentsMargins(0, 0, 0, 0) 
 
-        # New Tab Button right beside tabs
+        # New Tab Button right beside tabs (Modified to open google.com)
         self.new_tab_btn = QToolButton()
         self.new_tab_btn.setText("➕")
-        self.new_tab_btn.setToolTip("New Blank Tab")
-        self.new_tab_btn.clicked.connect(lambda: self.add_new_tab(QUrl("about:blank"), "New Tab"))
+        self.new_tab_btn.setToolTip("New Tab")
+        self.new_tab_btn.clicked.connect(lambda: self.add_new_tab(QUrl("https://google.com"), "New Tab"))
 
         self.star_btn = QToolButton()
         self.star_btn.setText("⭐")
@@ -227,13 +265,36 @@ class AIAppWindow(QMainWindow):
 
         self.tabs.setCornerWidget(corner_widget, Qt.Corner.TopRightCorner)
 
+    # --- DEVTOOLS / CONSOLE LOGIC ---
+    def toggle_devtools(self):
+        current_browser = self.tabs.currentWidget()
+        if not current_browser: 
+            return
+        
+        # If the window is open, close it
+        if self.dev_tools_window and self.dev_tools_window.isVisible():
+            self.dev_tools_window.close()
+            self.dev_tools_window = None
+            return
+
+        # Create new Inspector Window
+        self.dev_tools_window = QMainWindow(self)
+        self.dev_tools_window.setWindowTitle("Developer Tools")
+        dev_view = QWebEngineView(self.dev_tools_window)
+        self.dev_tools_window.setCentralWidget(dev_view)
+        self.dev_tools_window.resize(800, 600)
+        
+        # Connect current page to the inspector window
+        current_browser.page().setDevToolsPage(dev_view.page())
+        self.dev_tools_window.show()
+
     # --- SETTINGS / FONT ZOOM LOGIC ---
     def load_settings(self):
         if os.path.exists("settings.json"):
             try:
                 with open("settings.json", "r") as f: return json.load(f)
             except Exception: pass
-        return {"homepage": "https://google.com/aimode", "zoom_level": 1.0}
+        return {"homepage": "https://google.com", "zoom_level": 1.0}
 
     def save_settings(self):
         with open("settings.json", "w") as f:
@@ -260,9 +321,34 @@ class AIAppWindow(QMainWindow):
         self.save_settings()
         self.apply_zoom_to_all()
 
+    # --- BROWSER NAVIGATION LOGIC ---
+    def go_back(self):
+        current = self.tabs.currentWidget()
+        if current: 
+            current.back()
+
+    def go_forward(self):
+        current = self.tabs.currentWidget()
+        if current: 
+            current.forward()
+
+    def toggle_adblock(self):
+        self.adblock_enabled = not self.adblock_enabled
+        if self.adblock_enabled:
+            self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
+            self.adblock_btn.setText("🚫 Ads Blocked")
+        else:
+            self.profile.setUrlRequestInterceptor(None)
+            self.adblock_btn.setText("🟢 Ads Allowed")
+        
+        # Reload the page to reflect the new adblock status
+        current = self.tabs.currentWidget()
+        if current:
+            current.reload()
+
     # --- HOMEPAGE LOGIC ---
     def go_home(self):
-        homepage = self.settings.get("homepage", "https://google.com/aimode")
+        homepage = self.settings.get("homepage", "https://google.com")
         current_browser = self.tabs.currentWidget()
         if current_browser:
             current_browser.load(QUrl(homepage))
@@ -374,8 +460,8 @@ class AIAppWindow(QMainWindow):
             self.save_bookmarks()
             self.update_bookmarks_menu()
 
-
-app = QApplication(sys.argv)
-window = AIAppWindow()
-window.show()
-sys.exit(app.exec())
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = AIAppWindow()
+    window.show()
+    sys.exit(app.exec())
