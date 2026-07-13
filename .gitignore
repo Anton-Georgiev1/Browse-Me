@@ -223,3 +223,7 @@ data.enc
 recovery.enc
 recovery.hash
 ytdl_config.json
+history.json
+passwords.json
+bookmarks.json
+settings.json
