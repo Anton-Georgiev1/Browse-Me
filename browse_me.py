@@ -6,21 +6,29 @@ from PyQt6.QtGui import QAction, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QToolBar, 
                              QLineEdit, QMenu, QToolButton, QWidget, QHBoxLayout, 
                              QVBoxLayout, QDialog, QTreeWidget, QTreeWidgetItem, 
-                             QPushButton, QLabel, QInputDialog)
+                             QPushButton, QLabel, QInputDialog, QStyle)
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineUrlRequestInterceptor
 
-# --- 0. ADBLOCK INTERCEPTOR ---
+# Global list to keep multiple windows (like incognito) alive
+app_windows = []
+
+# --- 0. IMPROVED ADBLOCK INTERCEPTOR ---
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
     def interceptRequest(self, info):
-        url = info.requestUrl().toString()
-        # Basic list of common ad/tracking keywords
-        ad_keywords = [
-            "/ads/", "adservice", "doubleclick.net", 
-            "googleadservices.com", "googlesyndication.com",
-            "adnxs.com", "advertising.com", "popads.net"
+        # Using host-based blocking prevents legitimate scripts from breaking
+        host = info.requestUrl().host().lower()
+        
+        # Robust list of well-known ad and tracking servers
+        blocked_domains = [
+            "doubleclick.net", "googleadservices.com", 
+            "googlesyndication.com", "adnxs.com", 
+            "popads.net", "amazon-adsystem.com",
+            "advertising.com", "adx.com",
+            "ad-delivery.net", "taboola.com", "outbrain.com"
         ]
-        if any(keyword in url for keyword in ad_keywords):
+        
+        if any(domain in host for domain in blocked_domains):
             info.block(True)
 
 # --- 1. CUSTOM BROWSER ---
@@ -146,27 +154,35 @@ class BookmarkManagerDialog(QDialog):
 
 # --- 4. MAIN APPLICATION WINDOW ---
 class AIAppWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, is_incognito=False):
         super().__init__()
-        self.setWindowTitle("browse_me")
+        self.is_incognito = is_incognito
+        
+        if self.is_incognito:
+            self.setWindowTitle("browse_me - 🕵️ Incognito Mode")
+            # Off-the-record profile (doesn't save cookies/history to disk)
+            self.profile = QWebEngineProfile(self) 
+        else:
+            self.setWindowTitle("browse_me")
+            # Set up persistent profile for logins
+            self.profile = QWebEngineProfile("MyWebProfile", self)
+            self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+
         self.resize(1200, 800)
 
         # Load Settings & Bookmarks
         self.bookmarks = self.load_bookmarks()
         self.settings = self.load_settings()
 
-        # Set up persistent profile for logins
-        self.profile = QWebEngineProfile("MyWebProfile", self)
-        self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
-
         # Initialize AdBlocker
         self.adblock_enabled = True
         self.adblock_interceptor = AdBlockInterceptor()
         self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
 
-        # Setup F12 DevTools Shortcut
+        # Setup F12 DevTools Shortcut (Fixed Context to global application shortcut)
         self.dev_tools_window = None
         self.shortcut_f12 = QShortcut(QKeySequence("F12"), self)
+        self.shortcut_f12.setContext(Qt.ShortcutContext.ApplicationShortcut)
         self.shortcut_f12.activated.connect(self.toggle_devtools)
 
         # --- TOOLBAR SETUP ---
@@ -174,30 +190,22 @@ class AIAppWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
-        # Back & Forward Buttons
-        back_btn = QAction("◀ Back", self)
+        # Back, Forward, Refresh, Home (using minimal standard icons to match your image)
+        back_btn = QAction(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack), "Back", self)
         back_btn.triggered.connect(self.go_back)
         self.toolbar.addAction(back_btn)
 
-        fwd_btn = QAction("▶ Forward", self)
+        fwd_btn = QAction(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowForward), "Forward", self)
         fwd_btn.triggered.connect(self.go_forward)
         self.toolbar.addAction(fwd_btn)
 
-        # Home Buttons
-        home_btn = QAction("🏠 Home", self)
+        refresh_btn = QAction(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload), "Refresh", self)
+        refresh_btn.triggered.connect(self.refresh_page)
+        self.toolbar.addAction(refresh_btn)
+
+        home_btn = QAction(self.style().standardIcon(QStyle.StandardPixmap.SP_DirHomeIcon), "Home", self)
         home_btn.triggered.connect(self.go_home)
         self.toolbar.addAction(home_btn)
-
-        set_home_btn = QAction("📌 Set Home", self)
-        set_home_btn.setToolTip("Set current page as Home Page")
-        set_home_btn.triggered.connect(self.set_home)
-        self.toolbar.addAction(set_home_btn)
-
-        # AdBlock Toggle Button
-        self.adblock_btn = QAction("🚫 Ads Blocked", self)
-        self.adblock_btn.setToolTip("Toggle AdBlocker")
-        self.adblock_btn.triggered.connect(self.toggle_adblock)
-        self.toolbar.addAction(self.adblock_btn)
 
         # URL Bar
         self.url_bar = QLineEdit()
@@ -205,19 +213,24 @@ class AIAppWindow(QMainWindow):
         self.url_bar.returnPressed.connect(self.navigate_to_url)
         self.toolbar.addWidget(self.url_bar)
 
+        # AdBlock Toggle Button
+        self.adblock_btn = QAction("🚫 Ads", self)
+        self.adblock_btn.setToolTip("Toggle AdBlocker ON/OFF")
+        self.adblock_btn.triggered.connect(self.toggle_adblock)
+        self.toolbar.addAction(self.adblock_btn)
+
+        # Incognito Button
+        incognito_btn = QAction("🕵️", self)
+        incognito_btn.setToolTip("Open New Incognito Window")
+        incognito_btn.triggered.connect(self.open_incognito)
+        self.toolbar.addAction(incognito_btn)
+
         # Font / Zoom Size Buttons
         zoom_out_btn = QAction("A-", self)
-        zoom_out_btn.setToolTip("Decrease Font/Zoom Size")
         zoom_out_btn.triggered.connect(self.zoom_out)
         self.toolbar.addAction(zoom_out_btn)
 
-        zoom_reset_btn = QAction("A", self)
-        zoom_reset_btn.setToolTip("Reset Font/Zoom Size")
-        zoom_reset_btn.triggered.connect(self.zoom_reset)
-        self.toolbar.addAction(zoom_reset_btn)
-
         zoom_in_btn = QAction("A+", self)
-        zoom_in_btn.setToolTip("Increase Font/Zoom Size")
         zoom_in_btn.triggered.connect(self.zoom_in)
         self.toolbar.addAction(zoom_in_btn)
 
@@ -240,7 +253,7 @@ class AIAppWindow(QMainWindow):
         corner_layout = QHBoxLayout(corner_widget)
         corner_layout.setContentsMargins(0, 0, 0, 0) 
 
-        # New Tab Button right beside tabs (Modified to open google.com)
+        # New Tab Button right beside tabs
         self.new_tab_btn = QToolButton()
         self.new_tab_btn.setText("➕")
         self.new_tab_btn.setToolTip("New Tab")
@@ -279,14 +292,20 @@ class AIAppWindow(QMainWindow):
 
         # Create new Inspector Window
         self.dev_tools_window = QMainWindow(self)
-        self.dev_tools_window.setWindowTitle("Developer Tools")
+        self.dev_tools_window.setWindowTitle("Developer Tools (F12)")
         dev_view = QWebEngineView(self.dev_tools_window)
         self.dev_tools_window.setCentralWidget(dev_view)
-        self.dev_tools_window.resize(800, 600)
+        self.dev_tools_window.resize(900, 600)
         
         # Connect current page to the inspector window
         current_browser.page().setDevToolsPage(dev_view.page())
         self.dev_tools_window.show()
+
+    # --- INCOGNITO LOGIC ---
+    def open_incognito(self):
+        incognito_window = AIAppWindow(is_incognito=True)
+        app_windows.append(incognito_window)
+        incognito_window.show()
 
     # --- SETTINGS / FONT ZOOM LOGIC ---
     def load_settings(self):
@@ -324,27 +343,27 @@ class AIAppWindow(QMainWindow):
     # --- BROWSER NAVIGATION LOGIC ---
     def go_back(self):
         current = self.tabs.currentWidget()
-        if current: 
-            current.back()
+        if current: current.back()
 
     def go_forward(self):
         current = self.tabs.currentWidget()
-        if current: 
-            current.forward()
+        if current: current.forward()
+
+    def refresh_page(self):
+        current = self.tabs.currentWidget()
+        if current: current.reload()
 
     def toggle_adblock(self):
         self.adblock_enabled = not self.adblock_enabled
         if self.adblock_enabled:
             self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
-            self.adblock_btn.setText("🚫 Ads Blocked")
+            self.adblock_btn.setText("🚫 Ads")
         else:
             self.profile.setUrlRequestInterceptor(None)
-            self.adblock_btn.setText("🟢 Ads Allowed")
+            self.adblock_btn.setText("🟢 Ads")
         
         # Reload the page to reflect the new adblock status
-        current = self.tabs.currentWidget()
-        if current:
-            current.reload()
+        self.refresh_page()
 
     # --- HOMEPAGE LOGIC ---
     def go_home(self):
@@ -365,7 +384,7 @@ class AIAppWindow(QMainWindow):
     # --- TAB FUNCTIONS ---
     def add_new_tab(self, url=None, title="Loading..."):
         browser = CustomWebEngineView(self, self.profile)
-        # Apply your saved zoom preference to the new tab!
+        # Apply your saved zoom preference to the new tab
         browser.setZoomFactor(self.settings.get("zoom_level", 1.0))
         
         if url: browser.load(url)
@@ -413,6 +432,9 @@ class AIAppWindow(QMainWindow):
         return []
 
     def save_bookmarks(self):
+        # Don't save bookmarks from Incognito instances (Optional, but best practice)
+        if self.is_incognito:
+            return 
         with open("bookmarks.json", "w") as f: json.dump(self.bookmarks, f, indent=4)
 
     def add_bookmark(self):
@@ -449,7 +471,6 @@ class AIAppWindow(QMainWindow):
                 self._build_menu_recursively(item.get("children", []), folder_menu)
             elif item["type"] == "url":
                 action = QAction("🌐 " + item["name"], self)
-                # IMPORTANT CHANGE: Now calls add_new_tab instead of loading in current tab
                 action.triggered.connect(lambda checked=False, u=item["url"]: self.add_new_tab(QUrl(u)))
                 parent_menu.addAction(action)
 
@@ -463,5 +484,6 @@ class AIAppWindow(QMainWindow):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     window = AIAppWindow()
+    app_windows.append(window) # Keep it in the global list so it isn't garbage collected
     window.show()
     sys.exit(app.exec())
