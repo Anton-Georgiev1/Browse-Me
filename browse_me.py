@@ -10,7 +10,8 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QToolBar,
                              QPushButton, QLabel, QInputDialog, QStyle, QMessageBox,
                              QComboBox, QCheckBox, QTableWidget, QTableWidgetItem, QHeaderView)
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineUrlRequestInterceptor
+from PyQt6.QtWebEngineCore import (QWebEngineProfile, QWebEnginePage, 
+                                   QWebEngineUrlRequestInterceptor, QWebEngineSettings)
 
 # Global list to keep multiple windows alive
 app_windows = []
@@ -44,6 +45,23 @@ class CustomWebEngineView(QWebEngineView):
         self.main_window = main_window
         self.page = QWebEnginePage(profile, self)
         self.setPage(self.page)
+        
+        # --- VIDEO & MEDIA SETTINGS ---
+        settings = self.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        
+        # Connect the fullscreen signal to our custom handler
+        self.page.fullScreenRequested.connect(self.fullscreen_request)
+
+    def fullscreen_request(self, request):
+        request.accept()
+        if request.toggleOn():
+            self.main_window.enter_fullscreen()
+        else:
+            self.main_window.exit_fullscreen()
 
     def createWindow(self, windowType):
         return self.main_window.add_new_tab()
@@ -340,6 +358,7 @@ class AIAppWindow(QMainWindow):
     def __init__(self, is_incognito=False):
         super().__init__()
         self.is_incognito = is_incognito
+        self._was_maximized = False  # Track if app was maximized to prevent minimizing bugs
         
         if self.is_incognito:
             self.setWindowTitle("browse_me - 🕵️ Incognito Mode")
@@ -357,6 +376,9 @@ class AIAppWindow(QMainWindow):
 
         self.adblock_interceptor = AdBlockInterceptor(self)
         self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
+
+        # Note: We do NOT define a custom Esc shortcut anymore. 
+        # WebEngine automatically handles ESC and correctly triggers the exit_fullscreen process.
 
         # --- TOOLBAR SETUP ---
         self.toolbar = QToolBar("Navigation")
@@ -396,7 +418,9 @@ class AIAppWindow(QMainWindow):
         incognito_btn.triggered.connect(self.open_incognito)
         self.toolbar.addAction(incognito_btn)
 
+        # --- TABS SETUP ---
         self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)  
         self.tabs.setTabsClosable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self.tab_changed)
@@ -482,10 +506,26 @@ class AIAppWindow(QMainWindow):
         clear_data_act.triggered.connect(self.clear_browsing_data)
         self.app_menu.addAction(clear_data_act)
 
-    # --- 100% CRASH FREE DEVTOOLS ---
+    # --- SAFE HTML5 FULLSCREEN HANDLERS ---
+    def enter_fullscreen(self):
+        if not self.isFullScreen():
+            # Simply remember if it was maximized as a True/False value
+            self._was_maximized = self.isMaximized() 
+            self.toolbar.setVisible(False)
+            self.tabs.tabBar().setVisible(False)
+            self.showFullScreen()
+
+    def exit_fullscreen(self):
+        self.toolbar.setVisible(True)
+        self.tabs.tabBar().setVisible(True)
+        
+        # Restore precisely to what the user had before going full screen
+        self.showNormal() # Reset to standard window first to clear full-screen flags
+        if self._was_maximized:
+            self.showMaximized() # Re-maximize if it was maximized before
+
+    # --- APP FUNCTIONS ---
     def open_devtools(self):
-        # Instead of risking C++ segmentation faults, we use Chromium's Native Remote Debugger
-        # This safely opens a new tab displaying the native Inspector UI for any open pages.
         self.add_new_tab(QUrl("http://127.0.0.1:9222"), "DevTools")
 
     def open_password_manager(self):
@@ -535,7 +575,7 @@ class AIAppWindow(QMainWindow):
             opts = dialog.get_data()
             now = datetime.now()
             
-            if opts["time_index"] == 4: # All Time Selection
+            if opts["time_index"] == 4:
                 if opts["history"]:
                     self.history = []
                     self.save_history()
@@ -663,7 +703,11 @@ class AIAppWindow(QMainWindow):
             self.url_bar.setCursorPosition(0)
 
     def close_tab(self, index):
-        if self.tabs.count() > 1: self.tabs.removeTab(index)
+        if self.tabs.count() > 1:
+            # Memory Fix: Safely delete the tab widget when it is closed
+            widget_to_remove = self.tabs.widget(index)
+            self.tabs.removeTab(index)
+            widget_to_remove.deleteLater()
 
     def navigate_to_url(self):
         url_str = self.url_bar.text().strip()
@@ -736,9 +780,6 @@ class AIAppWindow(QMainWindow):
 
 
 if __name__ == "__main__":
-    # --- CRITICAL FIX FOR DEVTOOLS CRASH ---
-    # This must be set BEFORE QApplication is created.
-    # It starts an internal native Chromium debugger server.
     os.environ["QTWEBENGINE_REMOTE_DEBUGGING"] = "9222"
     
     app = QApplication(sys.argv)
