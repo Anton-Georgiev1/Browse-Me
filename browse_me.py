@@ -2,7 +2,7 @@ import sys
 import json
 import os
 from datetime import datetime, timedelta
-from PyQt6.QtCore import QUrl, Qt
+from PyQt6.QtCore import QUrl, Qt, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QToolBar, 
                              QLineEdit, QMenu, QToolButton, QWidget, QHBoxLayout, 
@@ -350,7 +350,8 @@ class AIAppWindow(QMainWindow):
         super().__init__()
         self.is_incognito = is_incognito
         self._was_maximized = False  
-        
+        self._is_closing_tab = False  # Track when a tab deletion is in progress
+
         if self.is_incognito:
             self.setWindowTitle("browse_me - 🕵️ Incognito Mode")
             self.profile = QWebEngineProfile(self)  
@@ -417,7 +418,7 @@ class AIAppWindow(QMainWindow):
         # --- ADD "DUMMY" NEW TAB BUTTON ---
         self.plus_tab = QWidget()
         self.tabs.addTab(self.plus_tab, " + ")
-        self._update_plus_tab_close_button()
+        self.trigger_update_plus_button()
 
         self.setup_corner_widget()
 
@@ -665,11 +666,24 @@ class AIAppWindow(QMainWindow):
             self.statusBar().showMessage(f"Home page successfully set to: {self.settings['homepage']}", 4000)
 
     # --- TAB FUNCTIONS ---
+    def trigger_update_plus_button(self):
+        """Asynchronously triggers the button refresh to avoid race conditions with tab layout"""
+        QTimer.singleShot(0, self._update_plus_tab_close_button)
+
     def _update_plus_tab_close_button(self):
         """Removes the tiny 'x' (close button) specifically from the '+' tab"""
+        self.tabs.blockSignals(True)
+        
+        # Toggle setTabsClosable to rebuild internal close button signals and layouts
+        self.tabs.setTabsClosable(False)
+        self.tabs.setTabsClosable(True)
+        
+        self.tabs.blockSignals(False)
+
         last_index = self.tabs.count() - 1
-        self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.RightSide, None)
-        self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.LeftSide, None)
+        if last_index >= 0:
+            self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.RightSide, None)
+            self.tabs.tabBar().setTabButton(last_index, QTabBar.ButtonPosition.LeftSide, None)
 
     def handle_tab_moved(self, from_idx, to_idx):
         """Block the user from moving the dummy '+' tab, or dragging other tabs past it."""
@@ -679,7 +693,7 @@ class AIAppWindow(QMainWindow):
             self.tabs.tabBar().blockSignals(True)
             self.tabs.tabBar().moveTab(to_idx, from_idx)
             self.tabs.tabBar().blockSignals(False)
-        self._update_plus_tab_close_button()
+        self.trigger_update_plus_button()
 
     def add_new_tab(self, url=None, title="Loading..."):
         browser = CustomWebEngineView(self, self.profile)
@@ -695,7 +709,7 @@ class AIAppWindow(QMainWindow):
         browser.urlChanged.connect(lambda qurl, view=browser: self.update_url_bar(view, qurl))
         browser.loadFinished.connect(lambda ok, view=browser: self.on_load_finished(ok, view))
         
-        self._update_plus_tab_close_button()
+        self.trigger_update_plus_button()
         return browser 
 
     def update_tab_title(self, browser, title):
@@ -711,6 +725,14 @@ class AIAppWindow(QMainWindow):
             self.url_bar.setCursorPosition(0)
 
     def tab_changed(self, index):
+        # If the tab change is triggered because we are currently closing a tab
+        if self._is_closing_tab:
+            # If the focus landed on the "+" tab, redirect selection to the previous tab on the left
+            if index == self.tabs.count() - 1:
+                if index > 0:
+                    self.tabs.setCurrentIndex(index - 1)
+            return
+
         # If the user clicked the "+" tab, open a new tab immediately loading the home page
         if index == self.tabs.count() - 1:
             homepage_url = self.settings.get("homepage", "https://google.com")
@@ -727,16 +749,25 @@ class AIAppWindow(QMainWindow):
         if index == self.tabs.count() - 1:
             return 
             
+        widget_to_remove = self.tabs.widget(index)
+        if not widget_to_remove:
+            return
+
+        # Enable the closing flag before modifying the tab bar
+        self._is_closing_tab = True
+
         # If it's the very last normal tab being closed, just create a new blank one with the home page
         if self.tabs.count() == 2: 
             homepage_url = self.settings.get("homepage", "https://google.com")
             self.add_new_tab(QUrl(homepage_url), "New Tab")
             
-        widget_to_remove = self.tabs.widget(index)
         self.tabs.removeTab(index)
         widget_to_remove.deleteLater()
         
-        self._update_plus_tab_close_button()
+        self.trigger_update_plus_button()
+        
+        # Reset the closing flag
+        self._is_closing_tab = False
 
     def navigate_to_url(self):
         url_str = self.url_bar.text().strip()
