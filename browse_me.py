@@ -17,7 +17,14 @@ app_windows = []
 
 # --- 0. HOST-BASED ADBLOCK INTERCEPTOR ---
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.is_enabled = True  
+
     def interceptRequest(self, info):
+        if not self.is_enabled:
+            return  
+
         host = info.requestUrl().host().lower()
         blocked_domains = [
             "doubleclick.net", "googleadservices.com", 
@@ -165,7 +172,6 @@ class HistoryDialog(QDialog):
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.layout.addWidget(self.tree)
         
-        # Categorize by time
         categories = {
             "Today": QTreeWidgetItem(self.tree, ["Today"]),
             "Yesterday": QTreeWidgetItem(self.tree, ["Yesterday"]),
@@ -202,7 +208,6 @@ class HistoryDialog(QDialog):
                 dt.strftime("%Y-%m-%d %H:%M:%S")
             ])
             
-        # Hide empty categories
         for i in range(self.tree.topLevelItemCount()):
             top_item = self.tree.topLevelItem(i)
             if top_item.childCount() == 0:
@@ -346,17 +351,12 @@ class AIAppWindow(QMainWindow):
 
         self.resize(1200, 800)
 
-        # Load Data
         self.bookmarks = self.load_bookmarks()
         self.settings = self.load_settings()
         self.history = [] if self.is_incognito else self.load_history()
 
-        # AdBlocker Init
-        self.adblock_enabled = True
-        self.adblock_interceptor = AdBlockInterceptor()
+        self.adblock_interceptor = AdBlockInterceptor(self)
         self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
-
-        self.dev_tools_window = None
 
         # --- TOOLBAR SETUP ---
         self.toolbar = QToolBar("Navigation")
@@ -379,7 +379,6 @@ class AIAppWindow(QMainWindow):
         home_btn.triggered.connect(self.go_home)
         self.toolbar.addAction(home_btn)
 
-        # URL Bar
         self.url_bar = QLineEdit()
         self.url_bar.setPlaceholderText("Type URL here and press Enter...")
         self.url_bar.returnPressed.connect(self.navigate_to_url)
@@ -397,7 +396,6 @@ class AIAppWindow(QMainWindow):
         incognito_btn.triggered.connect(self.open_incognito)
         self.toolbar.addAction(incognito_btn)
 
-        # --- TAB WIDGET ---
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
@@ -429,7 +427,6 @@ class AIAppWindow(QMainWindow):
         self.bm_button.setMenu(self.bm_menu)
         self.update_bookmarks_menu()
 
-        # MAIN MENU (Hamburger)
         self.menu_btn = QToolButton()
         self.menu_btn.setText("☰")
         self.menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -448,7 +445,7 @@ class AIAppWindow(QMainWindow):
         self.app_menu.clear()
 
         dev_action = QAction("🛠️ Open Developer Console", self)
-        dev_action.triggered.connect(self.toggle_devtools)
+        dev_action.triggered.connect(self.open_devtools)
         self.app_menu.addAction(dev_action)
         
         pwd_action = QAction("🔑 Password Manager", self)
@@ -485,36 +482,16 @@ class AIAppWindow(QMainWindow):
         clear_data_act.triggered.connect(self.clear_browsing_data)
         self.app_menu.addAction(clear_data_act)
 
-    # --- DEVTOOLS LOGIC ---
-    def toggle_devtools(self):
-        current_browser = self.tabs.currentWidget()
-        if not current_browser: return
-        
-        if self.dev_tools_window and self.dev_tools_window.isVisible():
-            self.dev_tools_window.close()
-            self.dev_tools_window = None
-            return
-
-        # Explicitly configure Developer Console correctly for PyQt6
-        self.dev_tools_window = QMainWindow(self)
-        self.dev_tools_window.setWindowTitle("Developer Tools")
-        self.dev_tools_window.resize(900, 600)
-        
-        # Must strictly use the EXACT SAME profile as the main window
-        dev_page = QWebEnginePage(self.profile, self.dev_tools_window)
-        dev_view = QWebEngineView(self.dev_tools_window)
-        dev_view.setPage(dev_page)
-        self.dev_tools_window.setCentralWidget(dev_view)
-        
-        # Attach the current page to the inspector window
-        current_browser.page().setDevToolsPage(dev_page)
-        self.dev_tools_window.show()
+    # --- 100% CRASH FREE DEVTOOLS ---
+    def open_devtools(self):
+        # Instead of risking C++ segmentation faults, we use Chromium's Native Remote Debugger
+        # This safely opens a new tab displaying the native Inspector UI for any open pages.
+        self.add_new_tab(QUrl("http://127.0.0.1:9222"), "DevTools")
 
     def open_password_manager(self):
         dialog = PasswordManagerDialog(self)
         dialog.exec()
 
-    # --- TRANSLATE LOGIC ---
     def translate_page(self):
         current = self.tabs.currentWidget()
         if current:
@@ -523,7 +500,6 @@ class AIAppWindow(QMainWindow):
                 trans_url = f"https://translate.google.com/translate?sl=auto&tl=en&u={url}"
                 current.load(QUrl(trans_url))
 
-    # --- HISTORY, CACHE, COOKIES LOGIC ---
     def load_history(self):
         if os.path.exists("history.json"):
             try:
@@ -537,8 +513,10 @@ class AIAppWindow(QMainWindow):
             json.dump(self.history[-1000:], f, indent=4)
 
     def add_to_history(self, title, url):
-        if self.is_incognito or not url or url == "about:blank": return
-        if self.history and self.history[-1]["url"] == url: return 
+        if self.is_incognito or not url or url == "about:blank" or url.startswith("http://127.0.0.1"): 
+            return
+        if self.history and self.history[-1]["url"] == url: 
+            return 
         
         self.history.append({
             "title": title, 
@@ -557,19 +535,22 @@ class AIAppWindow(QMainWindow):
             opts = dialog.get_data()
             now = datetime.now()
             
-            # Establish the time threshold cutoff
-            if opts["time_index"] == 0: cutoff = now - timedelta(hours=1)
-            elif opts["time_index"] == 1: cutoff = now - timedelta(days=1)
-            elif opts["time_index"] == 2: cutoff = now - timedelta(days=7)
-            elif opts["time_index"] == 3: cutoff = now - timedelta(weeks=4)
-            else: cutoff = datetime.min
+            if opts["time_index"] == 4: # All Time Selection
+                if opts["history"]:
+                    self.history = []
+                    self.save_history()
+            else:
+                if opts["time_index"] == 0: cutoff = now - timedelta(hours=1)
+                elif opts["time_index"] == 1: cutoff = now - timedelta(days=1)
+                elif opts["time_index"] == 2: cutoff = now - timedelta(days=7)
+                elif opts["time_index"] == 3: cutoff = now - timedelta(weeks=4)
                 
-            cutoff_ts = cutoff.timestamp()
+                cutoff_ts = cutoff.timestamp()
+                
+                if opts["history"]:
+                    self.history = [h for h in self.history if h.get("timestamp", 0) < cutoff_ts]
+                    self.save_history()
             
-            if opts["history"]:
-                self.history = [h for h in self.history if h.get("timestamp", 0) < cutoff_ts]
-                self.save_history()
-                
             if opts["cache"]:
                 self.profile.clearHttpCache()
                 
@@ -578,13 +559,11 @@ class AIAppWindow(QMainWindow):
                 
             self.statusBar().showMessage("Browsing Data Cleared Successfully!", 4000)
 
-    # --- INCOGNITO LOGIC ---
     def open_incognito(self):
         incognito_window = AIAppWindow(is_incognito=True)
         app_windows.append(incognito_window)
         incognito_window.show()
 
-    # --- SETTINGS / FONT ZOOM LOGIC ---
     def load_settings(self):
         if os.path.exists("settings.json"):
             try:
@@ -619,7 +598,6 @@ class AIAppWindow(QMainWindow):
         self.apply_zoom_to_all()
         self.statusBar().showMessage("Zoom Reset to Default (100%)", 2000)
 
-    # --- BROWSER NAVIGATION LOGIC ---
     def go_back(self):
         current = self.tabs.currentWidget()
         if current: current.back()
@@ -633,12 +611,10 @@ class AIAppWindow(QMainWindow):
         if current: current.reload()
 
     def toggle_adblock(self):
-        self.adblock_enabled = not self.adblock_enabled
-        if self.adblock_enabled:
-            self.profile.setUrlRequestInterceptor(self.adblock_interceptor)
+        self.adblock_interceptor.is_enabled = not self.adblock_interceptor.is_enabled
+        if self.adblock_interceptor.is_enabled:
             self.adblock_btn.setText("🛡️ AdBlock: ON")
         else:
-            self.profile.setUrlRequestInterceptor(None)
             self.adblock_btn.setText("⚠️ AdBlock: OFF")
         self.refresh_page()
 
@@ -655,7 +631,6 @@ class AIAppWindow(QMainWindow):
             self.save_settings()
             self.statusBar().showMessage(f"Home page successfully set to: {self.settings['homepage']}", 4000)
 
-    # --- TAB FUNCTIONS ---
     def add_new_tab(self, url=None, title="Loading..."):
         browser = CustomWebEngineView(self, self.profile)
         browser.setZoomFactor(self.settings.get("zoom_level", 1.0))
@@ -679,7 +654,6 @@ class AIAppWindow(QMainWindow):
     def update_url_bar(self, browser, qurl):
         if browser == self.tabs.currentWidget(): 
             self.url_bar.setText(qurl.toString())
-            # THIS forces the text to start at the beginning instead of the end!
             self.url_bar.setCursorPosition(0)
 
     def tab_changed(self, index):
@@ -699,7 +673,6 @@ class AIAppWindow(QMainWindow):
         current = self.tabs.currentWidget()
         if current: current.load(QUrl(url_str))
 
-    # --- BOOKMARK LOGIC ---
     def load_bookmarks(self):
         if os.path.exists("bookmarks.json"):
             try:
@@ -763,6 +736,11 @@ class AIAppWindow(QMainWindow):
 
 
 if __name__ == "__main__":
+    # --- CRITICAL FIX FOR DEVTOOLS CRASH ---
+    # This must be set BEFORE QApplication is created.
+    # It starts an internal native Chromium debugger server.
+    os.environ["QTWEBENGINE_REMOTE_DEBUGGING"] = "9222"
+    
     app = QApplication(sys.argv)
     window = AIAppWindow()
     app_windows.append(window) 
