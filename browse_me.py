@@ -68,12 +68,50 @@ class CustomWebEngineView(QWebEngineView):
         return self.main_window.add_new_tab()
 
 
-# --- Custom Address Line Edit to auto-select text ---
+# --- Custom Address Line Edit styled like Firefox with smart selection ---
 class AddressLineEdit(QLineEdit):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._select_all_on_mouse_press = False
+
+        # Apply a modern stylesheet to match the Firefox aesthetic and enforce selection colors
+        self.setStyleSheet("""
+            QLineEdit {
+                background-color: #f0f0f4;
+                border: 1px solid transparent;
+                border-radius: 10px;
+                padding: 5px 12px;
+                color: #1c1b1f;
+                font-size: 13px;
+                font-family: "Segoe UI", Arial, sans-serif;
+                selection-background-color: #a8c7fa;
+                selection-color: #1c1b1f;
+            }
+            QLineEdit:hover {
+                background-color: #e5e5eb;
+            }
+            QLineEdit:focus {
+                background-color: #ffffff;
+                border: 2px solid #005fb8;
+                padding: 4px 11px;
+                selection-background-color: #a8c7fa;
+                selection-color: #1c1b1f;
+            }
+        """)
+
     def focusInEvent(self, event):
         super().focusInEvent(event)
-        # Defer selection to the next event tick to avoid focus mouse-release overriding selection
-        QTimer.singleShot(0, self.selectAll)
+        self._select_all_on_mouse_press = True
+
+    def mousePressEvent(self, event):
+        if self._select_all_on_mouse_press:
+            self._select_all_on_mouse_press = False
+            # Select backwards from the end to the start.
+            # This selects all text, places the cursor at index 0, and keeps the URL left-scrolled.
+            QTimer.singleShot(0, lambda: self.setSelection(len(self.text()), -len(self.text())))
+        else:
+            # Place the cursor normally on any subsequent click
+            super().mousePressEvent(event)
 
 
 # --- 2. DIALOGS (Bookmarks, History, Clear Data, Passwords) ---
@@ -644,15 +682,27 @@ class AIAppWindow(QMainWindow):
 
     def go_back(self):
         current = self.tabs.currentWidget()
-        if current and isinstance(current, CustomWebEngineView): current.back()
+        if current and isinstance(current, CustomWebEngineView): 
+            current.back()
+            # De-focus URL bar and give active focus to webpage
+            current.setFocus()
+            self.url_bar.clearFocus()
 
     def go_forward(self):
         current = self.tabs.currentWidget()
-        if current and isinstance(current, CustomWebEngineView): current.forward()
+        if current and isinstance(current, CustomWebEngineView): 
+            current.forward()
+            # De-focus URL bar and give active focus to webpage
+            current.setFocus()
+            self.url_bar.clearFocus()
 
     def refresh_page(self):
         current = self.tabs.currentWidget()
-        if current and isinstance(current, CustomWebEngineView): current.reload()
+        if current and isinstance(current, CustomWebEngineView): 
+            current.reload()
+            # De-focus URL bar and give active focus to webpage
+            current.setFocus()
+            self.url_bar.clearFocus()
 
     def toggle_adblock(self):
         self.adblock_interceptor.is_enabled = not self.adblock_interceptor.is_enabled
@@ -665,8 +715,13 @@ class AIAppWindow(QMainWindow):
     def go_home(self):
         homepage = self.settings.get("homepage", "https://google.com")
         current = self.tabs.currentWidget()
-        if current and isinstance(current, CustomWebEngineView): current.load(QUrl(homepage))
-        else: self.add_new_tab(QUrl(homepage))
+        if current and isinstance(current, CustomWebEngineView): 
+            current.load(QUrl(homepage))
+            # De-focus URL bar and give active focus to webpage
+            current.setFocus()
+            self.url_bar.clearFocus()
+        else: 
+            self.add_new_tab(QUrl(homepage))
 
     def set_home(self):
         current = self.tabs.currentWidget()
@@ -751,6 +806,10 @@ class AIAppWindow(QMainWindow):
         if current and isinstance(current, CustomWebEngineView): 
             self.url_bar.setText(current.url().toString())
             self.url_bar.setCursorPosition(0)
+            
+            # De-focus URL bar and give active focus to webpage on tab change
+            self.url_bar.clearFocus()
+            current.setFocus()
 
     def close_tab(self, index):
         # Prevent the user from closing the "+" tab
@@ -799,6 +858,9 @@ class AIAppWindow(QMainWindow):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): 
             current.load(QUrl(url_str))
+            # De-focus URL bar and give active focus to webpage
+            current.setFocus()
+            self.url_bar.clearFocus()
 
     # --- BOOKMARK LOGIC ---
     def load_bookmarks(self):
