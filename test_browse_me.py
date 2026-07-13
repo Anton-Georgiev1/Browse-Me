@@ -3,7 +3,7 @@ import sys
 import json
 import unittest
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QUrl, QTimer, Qt
+from PyQt6.QtCore import QUrl, Qt
 from PyQt6.QtTest import QTest
 
 # Import targets from main script
@@ -37,16 +37,27 @@ class TestBrowseMeApp(unittest.TestCase):
         self.window.close()
         self.window.deleteLater()
         
+        # Process the main Qt event loop several times to force cleanup of QWebEngine views,
+        # pages, and profile objects so they do not cause overlap warnings on subsequent runs.
+        for _ in range(10):
+            app.processEvents()
+
         # Remove testing generated files
         for filename in self.test_files:
             if os.path.exists(filename):
-                os.remove(filename)
+                try:
+                    os.remove(filename)
+                except Exception:
+                    pass
                 
         # Restore original backups
         for filename, data in self.backups.items():
             if data is not None:
-                with open(filename, "w") as f:
-                    json.dump(data, f, indent=4)
+                try:
+                    with open(filename, "w") as f:
+                        json.dump(data, f, indent=4)
+                except Exception:
+                    pass
 
     def test_file_initialization_on_startup(self):
         """Verify files auto-initialize correctly if missing on launch"""
@@ -74,7 +85,7 @@ class TestBrowseMeApp(unittest.TestCase):
         self.window.navigate_to_url()
         self.assertEqual(url_bar.text(), "https://wikipedia.com")
 
-        # Case C: Handle search query queries (containing spaces)
+        # Case C: Handle search queries (containing spaces)
         url_bar.setText("pyqt6 tutorial for beginners")
         self.window.navigate_to_url()
         self.assertIn("https://www.google.com/search?q=", url_bar.text())
@@ -85,8 +96,8 @@ class TestBrowseMeApp(unittest.TestCase):
         url_bar = self.window.url_bar
         url_bar.setText("https://google.com")
         
-        # Emulate widget focus transition
-        QTest.keyClick(url_bar, Qt.Key.Key_Tab)
+        # Trigger the focus event on the widget synchronously
+        url_bar.setFocus()
         
         # Test selection exists
         self.assertTrue(url_bar._select_all_on_mouse_press)
