@@ -1,6 +1,7 @@
 import sys
 import json
 import os
+import urllib.parse
 from datetime import datetime, timedelta
 from PyQt6.QtCore import QUrl, Qt, QTimer
 from PyQt6.QtGui import QAction
@@ -65,6 +66,14 @@ class CustomWebEngineView(QWebEngineView):
 
     def createWindow(self, windowType):
         return self.main_window.add_new_tab()
+
+
+# --- Custom Address Line Edit to auto-select text ---
+class AddressLineEdit(QLineEdit):
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        # Defer selection to the next event tick to avoid focus mouse-release overriding selection
+        QTimer.singleShot(0, self.selectAll)
 
 
 # --- 2. DIALOGS (Bookmarks, History, Clear Data, Passwords) ---
@@ -390,7 +399,8 @@ class AIAppWindow(QMainWindow):
         home_btn.triggered.connect(self.go_home)
         self.toolbar.addAction(home_btn)
 
-        self.url_bar = QLineEdit()
+        # Use our custom AddressLineEdit subclass here
+        self.url_bar = AddressLineEdit()
         self.url_bar.setPlaceholderText("Type URL here and press Enter...")
         self.url_bar.returnPressed.connect(self.navigate_to_url)
         self.toolbar.addWidget(self.url_bar)
@@ -725,18 +735,16 @@ class AIAppWindow(QMainWindow):
             self.url_bar.setCursorPosition(0)
 
     def tab_changed(self, index):
-        # If the tab change is triggered because we are currently closing a tab
-        if self._is_closing_tab:
-            # If the focus landed on the "+" tab, redirect selection to the previous tab on the left
-            if index == self.tabs.count() - 1:
+        # Check if the active tab index has shifted to the dummy "+" tab
+        if index == self.tabs.count() - 1:
+            # If this shift was triggered by a tab close, redirect selection to the previous tab on the left
+            if getattr(self, '_is_closing_tab', False):
                 if index > 0:
                     self.tabs.setCurrentIndex(index - 1)
-            return
-
-        # If the user clicked the "+" tab, open a new tab immediately loading the home page
-        if index == self.tabs.count() - 1:
-            homepage_url = self.settings.get("homepage", "https://google.com")
-            self.add_new_tab(QUrl(homepage_url), "New Tab")
+            else:
+                # Otherwise, if the user clicked the "+" tab manually, spawn a new tab
+                homepage_url = self.settings.get("homepage", "https://google.com")
+                self.add_new_tab(QUrl(homepage_url), "New Tab")
             return
             
         current = self.tabs.widget(index)
@@ -772,10 +780,25 @@ class AIAppWindow(QMainWindow):
     def navigate_to_url(self):
         url_str = self.url_bar.text().strip()
         if not url_str: return
+        
+        # Parse inputs to complete protocols and autocomplete single domains or handle search queries
         if not url_str.startswith("http://") and not url_str.startswith("https://") and not url_str.startswith("about:"):
-            url_str = "https://" + url_str
+            # Check for multiple words with spaces (likely a search engine query)
+            if " " in url_str:
+                query = urllib.parse.quote(url_str)
+                url_str = f"https://www.google.com/search?q={query}"
+            else:
+                # Handle single word completion
+                if url_str.endswith("."):
+                    url_str = url_str.rstrip(".") + ".com"
+                elif "." not in url_str:
+                    url_str = url_str + ".com"
+                    
+                url_str = "https://" + url_str
+                
         current = self.tabs.currentWidget()
-        if current and isinstance(current, CustomWebEngineView): current.load(QUrl(url_str))
+        if current and isinstance(current, CustomWebEngineView): 
+            current.load(QUrl(url_str))
 
     # --- BOOKMARK LOGIC ---
     def load_bookmarks(self):
