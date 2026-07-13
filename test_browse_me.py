@@ -3,7 +3,8 @@ import sys
 import json
 import unittest
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QUrl, Qt
+from PyQt6.QtCore import QUrl, Qt, QEvent
+from PyQt6.QtGui import QFocusEvent
 from PyQt6.QtTest import QTest
 
 # Import targets from main script
@@ -96,8 +97,11 @@ class TestBrowseMeApp(unittest.TestCase):
         url_bar = self.window.url_bar
         url_bar.setText("https://google.com")
         
-        # Trigger the focus event on the widget synchronously
-        url_bar.setFocus()
+        # Create a programmatic FocusIn event to bypass operating system window focus constraints
+        focus_event = QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.TabFocusReason)
+        
+        # Dispatch the event directly and synchronously to the widget
+        QApplication.sendEvent(url_bar, focus_event)
         
         # Test selection exists
         self.assertTrue(url_bar._select_all_on_mouse_press)
