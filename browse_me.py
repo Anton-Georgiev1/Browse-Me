@@ -412,8 +412,6 @@ class AIAppWindow(QMainWindow):
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)  # Enable dragging and re-ordering of tabs
         self.tabs.tabCloseRequested.connect(self.close_tab)
-        self.tabs.currentChanged.connect(self.tab_changed)
-        self.tabs.tabBar().tabMoved.connect(self.handle_tab_moved)  # Connect the re-ordering block handler
         self.setCentralWidget(self.tabs)
 
         # --- ADD "DUMMY" NEW TAB BUTTON ---
@@ -423,8 +421,14 @@ class AIAppWindow(QMainWindow):
 
         self.setup_corner_widget()
 
+        # Load Homepage on Startup
         homepage_url = self.settings.get("homepage", "https://google.com")
         self.add_new_tab(QUrl(homepage_url), "Home")
+
+        # --- CONNECT SIGNALS AFTER INITIAL TAB CREATION ---
+        # This prevents the initial tab-indexing trigger from opening a duplicate startup tab.
+        self.tabs.currentChanged.connect(self.tab_changed)
+        self.tabs.tabBar().tabMoved.connect(self.handle_tab_moved)
 
     def setup_corner_widget(self):
         corner_widget = QWidget()
@@ -707,9 +711,10 @@ class AIAppWindow(QMainWindow):
             self.url_bar.setCursorPosition(0)
 
     def tab_changed(self, index):
-        # If the user clicked the "+" tab, open a new tab immediately
+        # If the user clicked the "+" tab, open a new tab immediately loading the home page
         if index == self.tabs.count() - 1:
-            self.add_new_tab(QUrl("https://google.com"), "New Tab")
+            homepage_url = self.settings.get("homepage", "https://google.com")
+            self.add_new_tab(QUrl(homepage_url), "New Tab")
             return
             
         current = self.tabs.widget(index)
@@ -722,9 +727,10 @@ class AIAppWindow(QMainWindow):
         if index == self.tabs.count() - 1:
             return 
             
-        # If it's the very last normal tab being closed, just create a new blank one
+        # If it's the very last normal tab being closed, just create a new blank one with the home page
         if self.tabs.count() == 2: 
-            self.add_new_tab(QUrl("https://google.com"), "New Tab")
+            homepage_url = self.settings.get("homepage", "https://google.com")
+            self.add_new_tab(QUrl(homepage_url), "New Tab")
             
         widget_to_remove = self.tabs.widget(index)
         self.tabs.removeTab(index)
