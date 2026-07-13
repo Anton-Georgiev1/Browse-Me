@@ -11,39 +11,6 @@ Designed with a clean, **Firefox-inspired aesthetic**, `browse_me` features buil
 
 ---
 
-## 🎨 Interactive User Interface Mockup
-
-Below is a conceptual layout of the browser's interface, showing its clean structure, Firefox-style address bar, and dynamic tab management:
-
-```text
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│  🌐 browse_me                                                                   _  □  × │
-├────────────────────────────────────────────────────────────────────────────────────────┤
-│ [ Home ] [ Github ] [ YouTube ] [ + ]                                     ⭐  📚  ☰   │
-├────────────────────────────────────────────────────────────────────────────────────────┤
-│ ◄  ►  ⟳  ⌂  [ https://github.com/_____________________________ ]  🌍 Translate  🛡️ AdBlock│
-├────────────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                        │
-│  ┌──────────────────────────────────────────────────────────────────────────────────┐  │
-│  │                                                                                  │  │
-│  │                              GitHub - Where the world builds...                  │  │
-│  │                                                                                  │  │
-│  │                              [ Sign Up ]       [ Explore ]                       │  │
-│  │                                                                                  │  │
-│  │                                                                                  │  │
-│  │                                                                                  │  │
-│  │                                                                                  │  │
-│  │                                                                                  │  │
-│  │                                                                                  │  │
-│  └──────────────────────────────────────────────────────────────────────────────────┘  │
-│                                                                                        │
-├────────────────────────────────────────────────────────────────────────────────────────┤
-│ Ready                                                                                  │
-└────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
 ## ✨ Core Features
 
 ### 🛡️ Built-In Privacy & Ad-Blocking
@@ -95,15 +62,6 @@ Before beginning, ensure your system meets the following requirements:
 ---
 
 ### Step 1: Clone the Repository
-
-Clone the project repository to your local machine using git:
-
-```bash
-git clone <repository_url>
-cd "Browse Me"
-```
-
----
 
 ### Step 2: Initialize the Virtual Environment (`.venv`)
 
