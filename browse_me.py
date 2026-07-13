@@ -18,6 +18,24 @@ from PyQt6.QtWebEngineCore import (QWebEngineProfile, QWebEnginePage,
 # Global list to keep multiple windows alive
 app_windows = []
 
+# --- AUTO-INITIALIZE EXCLUDED LOCAL DATA FILES ---
+def auto_initialize_files():
+    """Automatically populates the missing JSON files with clean default values"""
+    default_files = {
+        "bookmarks.json": [],
+        "history.json": [],
+        "passwords.json": [],
+        "settings.json": {"homepage": "https://google.com", "zoom_level": 1.0}
+    }
+    for filename, default_val in default_files.items():
+        if not os.path.exists(filename):
+            try:
+                with open(filename, "w") as f:
+                    json.dump(default_val, f, indent=4)
+            except Exception as e:
+                sys.stderr.write(f"Warning: Failed to auto-initialize file '{filename}': {e}\n")
+
+
 # --- 0. HOST-BASED ADBLOCK INTERCEPTOR ---
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
     def __init__(self, parent=None):
@@ -397,8 +415,12 @@ class AIAppWindow(QMainWindow):
     def __init__(self, is_incognito=False):
         super().__init__()
         self.is_incognito = is_incognito
-        self._was_maximized = False  
+        self._was_maximized = True  # Default to True so fullscreen restorations maximize cleanly
         self._is_closing_tab = False  # Track when a tab deletion is in progress
+
+        # Auto-initialize local data files on setup if not running incognito
+        if not self.is_incognito:
+            auto_initialize_files()
 
         if self.is_incognito:
             self.setWindowTitle("browse_me - 🕵️ Incognito Mode")
@@ -697,7 +719,7 @@ class AIAppWindow(QMainWindow):
     def open_incognito(self):
         incognito_window = AIAppWindow(is_incognito=True)
         app_windows.append(incognito_window)
-        incognito_window.show()
+        incognito_window.showMaximized()
 
     def load_settings(self):
         if os.path.exists("settings.json"):
@@ -904,6 +926,11 @@ class AIAppWindow(QMainWindow):
         current = self.tabs.currentWidget()
         if current and isinstance(current, CustomWebEngineView): 
             current.load(QUrl(url_str))
+            
+            # Synchronously show the resolved URL in the input bar
+            self.url_bar.setText(url_str)
+            self.url_bar.setCursorPosition(0)
+            
             # Defer focus shift securely to prevent layout/C++ focus thread crashes
             QTimer.singleShot(0, self.url_bar.clearFocus)
             QTimer.singleShot(0, lambda: current.setFocus() if current else None)
@@ -974,25 +1001,11 @@ class AIAppWindow(QMainWindow):
 if __name__ == "__main__":
     os.environ["QTWEBENGINE_REMOTE_DEBUGGING"] = "9222"
     
-    # --- AUTO-INITIALIZE EXCLUDED LOCAL DATA FILES ---
-    # This automatically populates the missing JSON files with clean default values
-    # upon the very first launch, preventing empty file issues.
-    default_files = {
-        "bookmarks.json": [],
-        "history.json": [],
-        "passwords.json": [],
-        "settings.json": {"homepage": "https://google.com", "zoom_level": 1.0}
-    }
-    for filename, default_val in default_files.items():
-        if not os.path.exists(filename):
-            try:
-                with open(filename, "w") as f:
-                    json.dump(default_val, f, indent=4)
-            except Exception as e:
-                sys.stderr.write(f"Warning: Failed to auto-initialize file '{filename}': {e}\n")
+    # Run standalone initializations if running main script directly
+    auto_initialize_files()
     
     app = QApplication(sys.argv)
     window = AIAppWindow()
     app_windows.append(window) 
-    window.show()
+    window.showMaximized()
     sys.exit(app.exec())
